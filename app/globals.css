@@ -30,6 +30,7 @@
   }
 
   .dark {
+    color-scheme: dark;
     --background: 240 8% 6%;
     --foreground: 0 0% 96%;
     --card: 240 8% 8%;

@@ -1,111 +1,131 @@
 # Hawkeye
 
-Monitor de uptime simples para HTTP, DNS e TCP, com visual limpo inspirado no
-Uppies, histórico de incidentes e alertas no Discord. Feito com Next.js (App
-Router), Tailwind CSS, componentes no estilo shadcn/ui, Firebase (Firestore +
-Auth) e deploy na Vercel Hobby.
+A simple uptime monitor for HTTP, DNS and TCP, with a clean Uppies-inspired
+look, incident history and Discord alerts. Built with Next.js (App Router),
+Tailwind CSS, shadcn/ui-style components, Firebase (Firestore + Auth) and
+deployed on Vercel Hobby.
 
-## Como funciona a checagem
+## How checks work
 
-Não existe scheduler contínuo. A checagem é disparada pelo uso:
+There is no continuous scheduler. Checks are usage-driven:
 
-1. Ao abrir a página pública, o front chama `POST /api/check`, que verifica
-   todos os projetos ativos e devolve o estado atualizado.
-2. Enquanto a aba estiver aberta e visível, o front repete a chamada a cada 60
-   segundos.
-3. Um cron diário da Vercel chama `GET /api/check` com `CRON_SECRET`, só para
-   garantir um registro por dia mesmo sem visitantes.
+1. When the public page loads, the frontend calls `POST /api/check`, which
+   checks every active project and returns the updated state.
+2. While the tab is open and visible, the frontend repeats the call every 60
+   seconds.
+3. A daily Vercel cron calls `GET /api/check` with `CRON_SECRET`, just to
+   guarantee one record per day even with no visitors.
 
-Regras:
+Rules:
 
-- **3 falhas consecutivas** declaram queda. O contador fica no documento do
-  projeto e persiste entre visitas. Um sucesso zera o contador.
-- Queda gera um **incidente automático**, deixa o projeto vermelho e envia um
-  embed no Discord.
-- Quando o serviço volta, o incidente automático é **resolvido sozinho** e um
-  embed verde é enviado.
-- **Incidente manual nunca resolve sozinho.** Enquanto houver um incidente
-  manual aberto, o projeto fica vermelho; se for marcado como manutenção, fica
-  âmbar.
-- Uma trava global de **30 segundos** (`meta/checkLock`) impede checagens
-  repetidas: dentro da janela, a rota devolve o estado do banco sem checar nem
-  escrever.
-- Só são gravados: status/contador no projeto, **um resumo por dia por projeto**
-  (`dailyStats`) e incidentes/atualizações. Isso mantém o uso bem abaixo da cota
-  gratuita do Firestore.
-- Alvos privados (localhost, IPs privados/reservados) são bloqueados, e cada
-  redirecionamento HTTP é revalidado (anti-SSRF básico).
+- **3 consecutive failures** declare an outage. The counter lives in the
+  project document and persists across visits. A success resets the counter.
+- An outage creates an **automatic incident**, turns the project red and sends
+  a Discord embed.
+- When the service recovers, the automatic incident is **resolved
+  automatically** and a green embed is sent.
+- **A manual incident never resolves on its own.** While a manual incident is
+  open, the project stays red; if it is marked as maintenance, it turns amber.
+- A global **30-second lock** (`meta/checkLock`) prevents repeated checks:
+  inside that window, the route returns the database state without checking or
+  writing.
+- Only these are written: status/counter on the project, **one summary per
+  project per day** (`dailyStats`) and incidents/updates. That keeps usage well
+  below the Firestore free quota.
+- Private targets (localhost, private/reserved IPs) are blocked, and every
+  HTTP redirect is re-validated (basic anti-SSRF).
+
+## Check flow
+
+```mermaid
+flowchart TD
+  A[Visitor opens the status page] --> B[POST /api/check]
+  C[Daily Vercel cron] --> D[GET /api/check with CRON_SECRET]
+  B --> L{30s lock free?}
+  D --> L
+  L -- no --> S[Return stored state, no writes]
+  L -- yes --> K[Probe HTTP / DNS / TCP]
+  K --> F{3 consecutive failures?}
+  F -- yes --> I[Create auto incident, set project down, send Discord embed]
+  F -- no --> U[Update status, counter and daily summary]
+  I --> R{Service recovered?}
+  R -- yes --> X[Resolve auto incident, set project up, send Discord embed]
+  R -- no --> U
+```
 
 ## Stack
 
 - Next.js 15 (App Router) + React 19 + TypeScript
-- Tailwind CSS + componentes shadcn-style (Radix UI)
-- Firebase Auth (Google) e Firestore, com Firebase Admin SDK no servidor
+- Tailwind CSS + shadcn-style components (Radix UI)
+- Firebase Auth (Google) and Firestore, with the Firebase Admin SDK on the
+  server
 - Discord webhook (embeds)
 - Deploy: Vercel Hobby
 
-## Rodando localmente
+## Running locally
 
 ```bash
 npm install
-cp .env.example .env.local   # preencha os valores
+cp .env.example .env.local   # fill in the values
 npm run dev
 ```
 
-Abra http://localhost:3000.
+Open http://localhost:3000.
 
-## Configuração do Firebase
+## Firebase setup
 
-1. **Auth → Sign-in method**: ative o provedor **Google**.
-2. **Auth → Settings → Authorized domains**: inclua `localhost` e o domínio da
-   Vercel.
-3. **Configurações do projeto → Contas de serviço → Gerar nova chave privada**.
-   Preencha `FIREBASE_ADMIN_CLIENT_EMAIL` e `FIREBASE_ADMIN_PRIVATE_KEY` (na
-   Vercel, cole a chave com `\n` escapados; o código converte).
-4. **Firestore**: crie o banco (modo produção) e publique as regras e índices:
+1. **Auth → Sign-in method**: enable the **Google** provider.
+2. **Auth → Settings → Authorized domains**: add `localhost` and the Vercel
+   domain.
+3. **Project settings → Service accounts → Generate new private key**. Fill in
+   `FIREBASE_ADMIN_CLIENT_EMAIL` and `FIREBASE_ADMIN_PRIVATE_KEY` (on Vercel,
+   paste the key with escaped `\n`; the code converts it).
+4. **Firestore**: create the database (production mode) and publish the rules
+   and indexes:
 
    ```bash
    npx firebase-tools login
    npx firebase-tools deploy --only firestore:rules,firestore:indexes
    ```
 
-   Também é possível colar `firestore.rules` no console do Firebase. O índice
-   composto de `incidents` (`projectId` + `resolvedAt`) está em
-   `firestore.indexes.json`; se faltar, o erro do Firestore traz o link para
-   criá-lo.
+   You can also paste `firestore.rules` into the Firebase console. The
+   composite index on `incidents` (`projectId` + `resolvedAt`) is in
+   `firestore.indexes.json`; if it is missing, the Firestore error includes a
+   link to create it.
 
-5. **Primeiro admin**: faça login uma vez no site, localize o documento
-   `users/<uid>` no console (crie se não existir) e defina
-   `role: "admin"`, `email` e `displayName`. Não há tela de gestão de roles.
+5. **First admin**: sign in once on the site, find the `users/<uid>` document
+   in the console (create it if it does not exist) and set
+   `role: "admin"`, `email` and `displayName`. There is no role management UI.
 
-## Variáveis de ambiente
+## Environment variables
 
-| Variável | Onde | Para quê |
+| Variable | Where | Purpose |
 | --- | --- | --- |
-| `NEXT_PUBLIC_FIREBASE_*` | front | Config web do Firebase (pública por desenho) |
-| `NEXT_PUBLIC_SITE_URL` | front | Base dos links nos embeds do Discord |
-| `HAWKEYE_TIMEZONE` | servidor | Fuso das barras diárias (padrão `America/Sao_Paulo`) |
-| `DISCORD_WEBHOOK_URL` | servidor | Webhook dos alertas (nunca `NEXT_PUBLIC_`) |
-| `CRON_SECRET` | servidor | Protege o `GET /api/check` do cron |
-| `FIREBASE_ADMIN_PROJECT_ID` | servidor | Credenciais do Admin SDK |
-| `FIREBASE_ADMIN_CLIENT_EMAIL` | servidor | Credenciais do Admin SDK |
-| `FIREBASE_ADMIN_PRIVATE_KEY` | servidor | Credenciais do Admin SDK (`\n` escapados) |
+| `NEXT_PUBLIC_FIREBASE_*` | frontend | Firebase web config (public by design) |
+| `NEXT_PUBLIC_SITE_URL` | frontend | Base for links in Discord embeds |
+| `HAWKEYE_TIMEZONE` | server | Timezone for the daily bars (default `America/Sao_Paulo`) |
+| `DISCORD_WEBHOOK_URL` | server | Alert webhook (never `NEXT_PUBLIC_`) |
+| `CRON_SECRET` | server | Protects the cron `GET /api/check` |
+| `FIREBASE_ADMIN_PROJECT_ID` | server | Admin SDK credentials |
+| `FIREBASE_ADMIN_CLIENT_EMAIL` | server | Admin SDK credentials |
+| `FIREBASE_ADMIN_PRIVATE_KEY` | server | Admin SDK credentials (escaped `\n`) |
 
-`.env.local` está no `.gitignore`. Nunca comite segredos.
+`.env.local` is in `.gitignore`. Never commit secrets.
 
-## Deploy na Vercel
+## Deploying to Vercel
 
-1. Importe o repositório na Vercel (framework Next.js, sem build customizado).
-2. Configure todas as variáveis do `.env.example` em **Settings → Environment
-   Variables** (Production e Preview).
-3. O cron está declarado em `vercel.json` (`/api/check`, diário às 06:00 UTC).
-   No plano Hobby ele roda uma vez ao dia, dentro da janela da hora agendada.
-4. Depois do primeiro deploy, preencha `NEXT_PUBLIC_SITE_URL` com a URL final e
-   faça novo deploy.
-5. **Regenere o webhook do Discord** (o valor atual passou pelo chat) e troque no
-   `.env`/Vercel.
+1. Import the repository into Vercel (Next.js framework, no custom build).
+2. Set every variable from `.env.example` in **Settings → Environment
+   Variables** (Production and Preview).
+3. The cron is declared in `vercel.json` (`/api/check`, daily at 06:00 UTC).
+   On the Hobby plan it runs once a day, within the window of the scheduled
+   hour.
+4. After the first deploy, set `NEXT_PUBLIC_SITE_URL` to the final URL and
+   deploy again.
+5. **Regenerate the Discord webhook** (the current value passed through chat)
+   and replace it in `.env`/Vercel.
 
-## Modelo de dados (Firestore)
+## Data model (Firestore)
 
 - `projects/{id}`: `name`, `url`, `type` (`http|dns|tcp`), `port`, `description`,
   `active`, `status` (`up|down|maintenance|waiting`), `consecutiveFailures`,
@@ -120,74 +140,55 @@ Abra http://localhost:3000.
 - `dailyStats/{projectId}_{yyyy-mm-dd}`: `projectId`, `date`, `checks`, `ups`,
   `downs`.
 - `users/{uid}`: `email`, `displayName`, `role` (`admin|user`), `createdAt`.
-- `meta/checkLock`: `lastCheckedAt` (trava de 30s).
+- `meta/checkLock`: `lastCheckedAt` (the 30s lock).
 
-## Segurança
+## Security
 
-- Regras do Firestore: leitura pública apenas de `projects`, `incidents`,
-  updates e `dailyStats`; **nenhuma escrita do cliente**; `users` só o próprio
-  documento; `meta` fechado.
-- Toda escrita passa por rotas de API que verificam o ID token do Firebase e
-  exigem `role === "admin"` no banco. Sem token válido ou role, a API responde
-  401/403 mesmo chamada direto.
-- O webhook e a service account existem só em variáveis de servidor.
-- A checagem bloqueia alvos privados e revalida cada redirect.
+- Firestore rules: public read only for `projects`, `incidents`, updates and
+  `dailyStats`; **no client writes**; `users` only the user's own document;
+  `meta` closed.
+- Every write goes through API routes that verify the Firebase ID token and
+  require `role === "admin"` in the database. Without a valid token or role,
+  the API responds 401/403 even when called directly.
+- The webhook and the service account exist only in server variables.
+- Checks block private targets and re-validate every redirect.
 
-## Estrutura
+## Structure
 
 ```
 app/
-  page.tsx                 # status público
-  incidents/               # histórico + gestão de incidentes
-  admin/                   # CRUD de projetos (admin)
-  login/                   # login Google
+  page.tsx                 # public status page
+  incidents/               # history + incident management
+  admin/                   # project CRUD (admin)
+  login/                   # Google login
   api/
-    check/                 # POST (público, com trava) e GET (cron)
-    state/                 # leitura do estado
+    check/                 # POST (public, with lock) and GET (cron)
+    state/                 # state read
     me/                    # uid + role
-    projects/[id]/         # escrita admin
-    incidents/[id]/        # escrita admin
-components/                # UI e views
+    projects/[id]/         # admin writes
+    incidents/[id]/        # admin writes
+components/                # UI and views
 lib/
-  monitor.ts               # motor da checagem
-  check.ts                 # probes HTTP/DNS/TCP
-  ssrf.ts                  # proteção anti-SSRF
+  monitor.ts               # check engine
+  check.ts                 # HTTP/DNS/TCP probes
+  ssrf.ts                  # anti-SSRF protection
   discord.ts               # embeds
-  state.ts                 # estado para o front
-  firebase/                # client e admin
+  state.ts                 # state for the frontend
+  firebase/                # client and admin
 firestore.rules
 firestore.indexes.json
 vercel.json
 ```
 
-## Limitações conhecidas
+## Known limitations
 
-- Sem visitante e fora do cron diário, não há checagem. Uma queda às 3h aparece
-  na próxima visita ou no cron. O percentual reflete as checagens feitas, não
-  monitoramento contínuo.
-- 3 falhas com polling de 60s levam ~3 minutos com a página aberta; visitas
-  isoladas somam no contador persistido.
-- Ping ICMP não existe em serverless; TCP é o substituto.
-- Login em sites monitorados, keyword no conteúdo e certificado SSL estão fora
-  do escopo: é só “está no ar ou não”.
-- O anti-SSRF básico valida o host e cada redirect, mas não protege contra DNS
-  rebinding entre a validação e a conexão.
-
-## Validação
-
-Feito no ambiente de desenvolvimento:
-
-- [x] `next build` de produção passa sem erros de tipo/lint.
-- [x] `.env` fora do git; `.env.example` sem segredos.
-- [x] Regras do Firestore e índice composto versionados.
-
-Requer credenciais reais (service account) e teste manual:
-
-- [ ] Página pública carrega sem login, mostra projetos, barras e incidentes.
-- [ ] Segunda chamada em <30s não re-checa nem escreve.
-- [ ] Projeto fora do ar: após 3 falhas fica vermelho, cria incidente e manda embed.
-- [ ] URL volta: incidente automático resolve sozinho e manda embed de retorno.
-- [ ] Incidente manual mantém o projeto vermelho mesmo com checagem OK.
-- [ ] Usuário sem role admin recebe 401/403 chamando a API direto.
-- [ ] Admin faz CRUD e a role editada no Firestore passa a valer sem deploy.
-- [ ] Cron configurado na Vercel e protegido por `CRON_SECRET`.
+- With no visitor and outside the daily cron, there is no check. An outage at
+  3am only shows up on the next visit or in the cron. The percentage reflects
+  the checks that were made, not real continuous monitoring.
+- 3 failures with 60s polling take about 3 minutes with the page open; isolated
+  visits add up in the persisted counter.
+- ICMP ping does not exist in serverless; TCP is the substitute.
+- Logging into monitored sites, keyword matching in content and SSL
+  certificates are out of scope: it is only "up or not".
+- The basic anti-SSRF validates the host and every redirect, but does not
+  protect against DNS rebinding between validation and connection.
