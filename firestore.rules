@@ -1,0 +1,38 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Leitura pública apenas do necessário para a página de status.
+    // Toda escrita é negada no cliente: o app escreve via Admin SDK (rotas de API).
+
+    match /projects/{projectId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /incidents/{incidentId} {
+      allow read: if true;
+      allow write: if false;
+
+      match /updates/{updateId} {
+        allow read: if true;
+        allow write: if false;
+      }
+    }
+
+    match /dailyStats/{statId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Cada usuário lê no máximo o próprio documento (a role é usada só no backend).
+    match /users/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    match /meta/{docId} {
+      allow read, write: if false;
+    }
+  }
+}
